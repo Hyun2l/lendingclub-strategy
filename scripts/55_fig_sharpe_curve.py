@@ -1,5 +1,5 @@
 """55단계(그림): 승인 비율별 건별 Sharpe 곡선(보고서 그림). 값은 results/46·test_v2_4에서 옮겨 적었다.
-사용: python scripts/55_fig_sharpe_curve.py docs/notes/fig2_sharpe_by_ratio.png"""
+사용: python scripts/55_fig_sharpe_curve.py docs/notes/final_report/fig/fig_curve.png"""
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt

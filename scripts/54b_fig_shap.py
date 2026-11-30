@@ -1,5 +1,5 @@
 """54b단계(그림): 54단계 SHAP 값으로 점그림을 그린다.
-사용: python scripts/54b_fig_shap.py results/54_shap.npz docs/notes/fig_shap.png"""
+사용: python scripts/54b_fig_shap.py results/54_shap.npz docs/notes/final_report/fig/fig_shap.png"""
 import sys, numpy as np, matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt

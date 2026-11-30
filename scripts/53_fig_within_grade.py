@@ -1,5 +1,5 @@
 """53단계(그림): 같은 세부등급 안에서 남는 정보. 12·19단계 결과 파일만 읽어 그린다.
-사용: python scripts/53_fig_within_grade.py docs/notes/fig_within_grade.png"""
+사용: python scripts/53_fig_within_grade.py docs/notes/final_report/fig/fig_within.png"""
 import sys, pandas as pd, matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt

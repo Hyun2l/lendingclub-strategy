@@ -2,6 +2,12 @@
 
 서울대 ABS 14기 팀 프로젝트. 투자자 입장에서 어떤 LendingClub 대출을 승인하고 어떤 대출 대신 국채에 투자할지 정하고, 그 선택의 근거를 검증함을 목표로 합니다.
 
+## 최종 결과
+- 최종 보고서: [`docs/notes/final_report/LC_final_report.pdf`](docs/notes/final_report/LC_final_report.pdf) (워드 편집본 `docs/notes/LC_final_report-3.docx`)
+- 제안: 매달 시점 학습 LightGBM으로 추정한 부도확률이 낮은 대출부터 30–60%(대표 40%)를 승인하고, 나머지 자금은 3년 국채에 둡니다.
+- 공식 test(2026-11-26, 1회 실행, 프로토콜 v2.4.1): 건별 Sharpe 0.126(train 0.124). 같은 비율 무작위 대비 +0.087, 금리 낮은 순 대비 +0.025로 두 판정 모두 통과했습니다. 결과는 `results/test_v2_4/`에 있습니다.
+- 한계: 분석 기간(2013–16년 발행)에 경기침체가 없었고, test도 같은 발행월의 다른 대출입니다.
+
 ## 데이터 준비
 데이터는 용량 때문에 저장소에 포함X.
 1. 배포받은 `lending_club_2020_train.csv`를 `data/raw/`에 넣는다.
@@ -19,6 +25,8 @@
 | `results/` | 공통 파이프라인 결과 |
 | `notebooks/` | 탐색 노트북과 초기 실험 |
 | `notebooks/evidence/` | 방향을 정하기 위한 증거 실험. 요약은 `RESULTS.md` |
+| `docs/notes/` | 최종 보고서(`final_report/`), 팀 보고서·강의노트·치트시트 PDF |
+| `docs/test_protocol_*.md` | 버전별 test 평가 규칙(최종 v2.4.1) |
 
 ## 진행 단계
 | 단계 | 내용 | 상태 |
@@ -50,9 +58,14 @@
 | 34 | 근본 가정 재점검 6가지, 단순 규칙 동점 진단 | 완료 (eda-fe-models 브랜치) |
 | 35 | test 프로토콜 v2 고정과 예행연습 | 완료 (eda-fe-models 브랜치, 태그 test-protocol-v2) |
 | 36~39 | 팀 보고서, 외부 검증 대응, 발행월 컷 재검증, test 프로토콜 v2.1 | 완료 (태그 test-protocol-v2.1) |
+| 40~45 | test 프로토콜 v2.2–v2.3.1, 파레토·모형 없는 기준선 점검 | 완료 (태그 test-protocol-v2.2–v2.3.1) |
+| 46~49 | 건별 Sharpe 채택(v2.4), 금리 낮은 순 2차 판정 추가(v2.4.1), 모형 점검 | 완료 (태그 test-protocol-v2.4.1) |
+| 50~52 | 생존 모형, 승인비율 규칙 안정성, 연도별 점검(채택 안 함) | 완료 |
+| 공식 test | v2.4.1 그대로 1회 실행, 두 판정 통과 | 완료 (`results/test_v2_4/`) |
+| 53~55 | 최종 보고서 그림(등급 안 정보, SHAP, Sharpe 곡선) | 완료 |
 
 ## 결정 기록
-각 단계에서 무엇을 왜 골랐는지 `docs/decisions.md`에 기록.
+각 단계에서 무엇을 왜 골랐는지 `docs/decisions.md`에, 실험별 주장·실패·정정은 `docs/research_log.md`에 기록.
 
 ## 실행 순서
 ```
@@ -63,4 +76,6 @@ python scripts/03_returns.py
 python scripts/04_baselines.py
 python scripts/05_inspect_test.py <test 파일>
 python scripts/06_asof_demo.py
+python scripts/46_sharpe_v2_4.py              # 28개 후보 건별 Sharpe(train)
+python scripts/47_test_evaluate_v2_4.py <test 파일>   # 공식 test 판정(이미 1회 실행함)
 ```
