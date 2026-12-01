@@ -1,39 +1,78 @@
-# LendingClub 대출 승인 전략: 금리표 너머의 위험 찾기
+# LendingClub Loan Approval: Beyond the Interest-Rate Table
 
-*6인 팀 프로젝트 · 서울대 ABS 빅데이터 핀테크 AI 과정 14기 · 2026.10–11 · [최종 보고서 PDF](docs/notes/final_report/LC_final_report.pdf)*
+LendingClub 대출 데이터로 매달 어떤 대출을 승인할지 정하는 규칙을 만들었습니다. 이 저장소의 코드는 모두 제가 작성했습니다.
 
-![같은 40%를 골라도 무엇으로 고르느냐에 따라 위험 대비 수익이 3배](docs/notes/final_report/fig/fig_hero.png)
+Report: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
 
-- 투자자가 매달 어떤 P2P 대출을 승인하고, 나머지 돈은 국채에 둘지 정하는 규칙을 만들었습니다.
-- "전부 승인하면 국채보다 못하다"는 선행 연구의 계산 방식을 따르면 우리도 같은 결론이 나왔지만, 수익률만 실제 현금흐름(IRR)으로 바꾸자 **결론이 뒤집혔습니다**(48개 발행월 모두 국채보다 높음). 그래서 비교 기준을 국채가 아니라 **같은 비율을 무작위로 고른 경우**로 바꿨습니다.
-- 승인 당시 정보만으로 학습한 LightGBM의 부도확률이 낮은 순으로 매달 40%를 승인하면, 승인 대출 부도율이 **14.8% → 7.6%**, 건별 Sharpe가 무작위의 **약 3배**(0.126 vs 0.039)입니다. test는 판정 기준을 미리 고정한 뒤 **한 번만** 열었습니다.
+![Same 40% approved, different selection rule](docs/notes/final_report/fig/fig_hero.png)
 
-![승인 비율별 건별 Sharpe: 30–60%에서 평평하고, test(점선)가 train과 거의 겹친다](docs/notes/final_report/fig/fig_curve.png)
+같은 40%를 승인해도 승인 시점 정보만으로 학습한 LightGBM의 부도확률이 낮은 순으로 고르면, 건별 Sharpe가 무작위의 약 3배(0.126 vs 0.039)였고 승인 대출 부도율은 14.8%에서 7.6%로 내려갔습니다.
 
-**내 역할:** 이 저장소의 분석 파이프라인 코드(데이터 정리와 누수 제거, 현금흐름 수익률, 승인 시점 정보만 쓰는 학습, 검증, test 평가)를 맡았습니다. 금융 해석과 보고서는 팀이 함께 했고, 코드는 Claude Code를 활용해 작성했습니다.
+![Per-loan Sharpe by approval rate](docs/notes/final_report/fig/fig_curve.png)
 
-**한계:** 분석 기간(2013–16년 발행)에 경기침체가 없었고, test도 같은 발행월의 다른 대출입니다. 부도확률의 순서는 믿을 만했지만 크기(보정)는 불안정했습니다. 1달러당 수익을 중시하는 투자자에게는 기대수익이 높은 순으로 고르는 규칙이 낫습니다.
+승인 비율 30–60%에서 성능이 평평하고, 기준을 미리 고정한 뒤 한 번만 연 test(점선)가 train과 거의 겹칩니다.
+
+**Role:** 파이프라인 구조 설계와 검증, 데이터 정리와 누수 제거, IRR 수익률, 시점 학습, test 평가까지 이 저장소의 코드를 모두 작성했습니다. 최종 보고서는 4명이 함께 썼습니다. 서울대 ABS 핀테크 과정 6인 팀 과제입니다.
+
+**Limitations:** 분석 기간(2013–16년 발행)에 경기침체가 없었고, test도 같은 발행월의 다른 대출입니다. 부도확률의 순서는 믿을 만했지만 크기(calibration)는 불안정했습니다. 1달러당 수익을 중시하는 투자자에게는 기대수익이 높은 순으로 고르는 규칙이 낫습니다.
 
 ---
 
-## 최종 결과
+## Details
+
+<details>
+<summary>Why a random benchmark</summary>
+
+"전부 승인하면 국채보다 못하다"는 선행 연구의 계산 방식을 따르면 같은 결론이 나왔습니다. 하지만 수익률을 실제 현금흐름(IRR)으로 바꾸자 48개 발행월 모두 국채보다 높아져 결론이 뒤집혔습니다. 그래서 비교 기준을 국채가 아니라 같은 비율을 무작위로 고른 경우로 바꿨습니다.
+</details>
+
+<details>
+<summary>Final result</summary>
+
 - 최종 보고서: [`docs/notes/final_report/LC_final_report.pdf`](docs/notes/final_report/LC_final_report.pdf) (워드 편집본 `docs/notes/LC_final_report-3.docx`)
 - 제안: 매달 시점 학습 LightGBM으로 추정한 부도확률이 낮은 대출부터 30–60%(대표 40%)를 승인하고, 나머지 자금은 3년 국채에 둡니다.
 - 공식 test(2026-11-26, 1회 실행, 프로토콜 v2.4.1): 건별 Sharpe 0.126(train 0.124). 같은 비율 무작위 대비 +0.087, 금리 낮은 순 대비 +0.025로 두 판정 모두 통과했습니다. 결과는 `results/test_v2_4/`에 있습니다.
-- 한계: 분석 기간(2013–16년 발행)에 경기침체가 없었고, test도 같은 발행월의 다른 대출입니다.
+</details>
 
-## 데이터 준비
+<details>
+<summary>How it was built</summary>
+
+파이프라인 구조를 설계하고, 각 단계의 데이터 누수 점검과 모든 수치 검증을 직접 했습니다. 구현은 Claude의 도움을 받았습니다. 단계별 결정은 `docs/decisions.md`, 실험별 주장·실패·정정은 `docs/research_log.md`에 있습니다.
+</details>
+
+<details>
+<summary>Data and setup</summary>
+
 데이터는 용량 때문에 저장소에 포함X.
 1. 배포받은 `lending_club_2020_train.csv`를 `data/raw/`에 넣는다.
 2. 미 국채 3년·5년 월별 금리는 `data/external/GS3.csv`, `GS5.csv`에 포함되어 있습니다(출처: FRED).
 3. `python scripts/prepare_data.py`를 실행하면 `data/processed/lc_train.parquet`가 만들어집니다.
 
 환경: Python 3.11, `pip install -r requirements.txt`
+</details>
 
-## 폴더
+<details>
+<summary>How to run</summary>
+
+```
+python scripts/prepare_data.py
+python -m pytest tests
+python scripts/02_check_data.py
+python scripts/03_returns.py
+python scripts/04_baselines.py
+python scripts/05_inspect_test.py <test 파일>
+python scripts/06_asof_demo.py
+python scripts/46_sharpe_v2_4.py              # 28개 후보 건별 Sharpe(train)
+python scripts/47_test_evaluate_v2_4.py <test 파일>   # 공식 test 판정(이미 1회 실행함)
+```
+</details>
+
+<details>
+<summary>Repository layout</summary>
+
 | 위치 | 내용 |
 |---|---|
-| `src/lc/` | 팀 공통 코드(데이터 정리, 수익률, 기준선, 시점 학습) |
+| `src/lc/` | 공통 코드(데이터 정리, 수익률, 기준선, 시점 학습) |
 | `scripts/` | 단계별 실행 스크립트 |
 | `tests/` | 손계산 예시로 확인하는 테스트 (`pytest`) |
 | `results/` | 공통 파이프라인 결과 |
@@ -41,9 +80,10 @@
 | `notebooks/evidence/` | 방향을 정하기 위한 증거 실험. 요약은 `RESULTS.md` |
 | `docs/notes/` | 최종 보고서(`final_report/`), 팀 보고서·강의노트·치트시트 PDF |
 | `docs/test_protocol_*.md` | 버전별 test 평가 규칙(최종 v2.4.1) |
+</details>
 
 <details>
-<summary><b>진행 단계 (55단계 기록)</b></summary>
+<summary>Progress log (55 steps)</summary>
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
@@ -79,21 +119,4 @@
 | 50~52 | 생존 모형, 승인비율 규칙 안정성, 연도별 점검(채택 안 함) | 완료 |
 | 공식 test | v2.4.1 그대로 1회 실행, 두 판정 통과 | 완료 (`results/test_v2_4/`) |
 | 53~55 | 최종 보고서 그림(등급 안 정보, SHAP, Sharpe 곡선) | 완료 |
-
 </details>
-
-## 결정 기록
-각 단계에서 무엇을 왜 골랐는지 `docs/decisions.md`에, 실험별 주장·실패·정정은 `docs/research_log.md`에 기록.
-
-## 실행 순서
-```
-python scripts/prepare_data.py
-python -m pytest tests
-python scripts/02_check_data.py
-python scripts/03_returns.py
-python scripts/04_baselines.py
-python scripts/05_inspect_test.py <test 파일>
-python scripts/06_asof_demo.py
-python scripts/46_sharpe_v2_4.py              # 28개 후보 건별 Sharpe(train)
-python scripts/47_test_evaluate_v2_4.py <test 파일>   # 공식 test 판정(이미 1회 실행함)
-```
