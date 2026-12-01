@@ -1,33 +1,33 @@
-# LendingClub Loan Approval: Beyond the Interest-Rate Table
+# LendingClub 대출 승인 전략: 금리표 너머의 위험 찾기
 
 LendingClub 대출 데이터로 매달 어떤 대출을 승인할지 정하는 규칙을 만들었습니다. 이 저장소의 코드는 모두 제가 작성했습니다.
 
-Report: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
+최종 보고서: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
 
-![Same 40% approved, different selection rule](docs/notes/final_report/fig/fig_hero.png)
+![같은 40%를 골라도 무엇으로 고르느냐에 따라 위험 대비 수익이 3배](docs/notes/final_report/fig/fig_hero.png)
 
 같은 40%를 승인해도 승인 시점 정보만으로 학습한 LightGBM의 부도확률이 낮은 순으로 고르면, 건별 Sharpe가 무작위의 약 3배(0.126 vs 0.039)였고 승인 대출 부도율은 14.8%에서 7.6%로 내려갔습니다.
 
-![Per-loan Sharpe by approval rate](docs/notes/final_report/fig/fig_curve.png)
+![승인 비율별 건별 Sharpe](docs/notes/final_report/fig/fig_curve.png)
 
 승인 비율 30–60%에서 성능이 평평하고, 기준을 미리 고정한 뒤 한 번만 연 test(점선)가 train과 거의 겹칩니다.
 
-**Role:** 파이프라인 구조 설계와 검증, 데이터 정리와 누수 제거, IRR 수익률, 시점 학습, test 평가까지 이 저장소의 코드를 모두 작성했습니다. 최종 보고서는 4명이 함께 썼습니다. 서울대 ABS 핀테크 과정 6인 팀 과제입니다.
+**역할:** 파이프라인 구조 설계와 검증, 데이터 정리와 누수 제거, IRR 수익률, 시점 학습, test 평가까지 이 저장소의 코드를 모두 작성했습니다. 최종 보고서는 4명이 함께 썼습니다. 서울대 ABS 핀테크 과정 6인 팀 과제입니다.
 
-**Limitations:** 분석 기간(2013–16년 발행)에 경기침체가 없었고, test도 같은 발행월의 다른 대출입니다. 부도확률의 순서는 믿을 만했지만 크기(calibration)는 불안정했습니다. 1달러당 수익을 중시하는 투자자에게는 기대수익이 높은 순으로 고르는 규칙이 낫습니다.
+**한계:** 분석 기간(2013–16년 발행)에 경기침체가 없었고, test도 같은 발행월의 다른 대출입니다. 부도확률의 순서는 믿을 만했지만 크기(calibration)는 불안정했습니다. 1달러당 수익을 중시하는 투자자에게는 기대수익이 높은 순으로 고르는 규칙이 낫습니다.
 
 ---
 
-## Details
+## 자세히
 
 <details>
-<summary>Why a random benchmark</summary>
+<summary>왜 무작위를 비교 기준으로 삼았나</summary>
 
 "전부 승인하면 국채보다 못하다"는 선행 연구의 계산 방식을 따르면 같은 결론이 나왔습니다. 하지만 수익률을 실제 현금흐름(IRR)으로 바꾸자 48개 발행월 모두 국채보다 높아져 결론이 뒤집혔습니다. 그래서 비교 기준을 국채가 아니라 같은 비율을 무작위로 고른 경우로 바꿨습니다.
 </details>
 
 <details>
-<summary>Final result</summary>
+<summary>최종 결과</summary>
 
 - 최종 보고서: [`docs/notes/final_report/LC_final_report.pdf`](docs/notes/final_report/LC_final_report.pdf) (워드 편집본 `docs/notes/LC_final_report-3.docx`)
 - 제안: 매달 시점 학습 LightGBM으로 추정한 부도확률이 낮은 대출부터 30–60%(대표 40%)를 승인하고, 나머지 자금은 3년 국채에 둡니다.
@@ -35,13 +35,13 @@ Report: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
 </details>
 
 <details>
-<summary>How it was built</summary>
+<summary>만든 방법</summary>
 
 파이프라인 구조를 설계하고, 각 단계의 데이터 누수 점검과 모든 수치 검증을 직접 했습니다. 구현은 Claude의 도움을 받았습니다. 단계별 결정은 `docs/decisions.md`, 실험별 주장·실패·정정은 `docs/research_log.md`에 있습니다.
 </details>
 
 <details>
-<summary>Data and setup</summary>
+<summary>데이터 준비</summary>
 
 데이터는 용량 때문에 저장소에 포함X.
 1. 배포받은 `lending_club_2020_train.csv`를 `data/raw/`에 넣는다.
@@ -52,7 +52,7 @@ Report: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
 </details>
 
 <details>
-<summary>How to run</summary>
+<summary>실행 순서</summary>
 
 ```
 python scripts/prepare_data.py
@@ -68,7 +68,7 @@ python scripts/47_test_evaluate_v2_4.py <test 파일>   # 공식 test 판정(이
 </details>
 
 <details>
-<summary>Repository layout</summary>
+<summary>폴더</summary>
 
 | 위치 | 내용 |
 |---|---|
@@ -83,7 +83,7 @@ python scripts/47_test_evaluate_v2_4.py <test 파일>   # 공식 test 판정(이
 </details>
 
 <details>
-<summary>Progress log (55 steps)</summary>
+<summary>진행 단계 (55단계 기록)</summary>
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
