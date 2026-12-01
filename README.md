@@ -1,6 +1,6 @@
 # LendingClub 대출 승인 전략: 금리표 너머의 위험 찾기
 
-LendingClub 대출 데이터로 매달 어떤 대출을 승인할지 정하는 규칙을 만들었습니다. 이 저장소의 코드는 모두 제가 작성했습니다.
+LendingClub 대출 데이터로 매달 어떤 대출을 승인할지 정하는 규칙을 만들었습니다.
 
 최종 보고서: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
 
