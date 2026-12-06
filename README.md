@@ -17,7 +17,7 @@ Approving the same 40%, risk-adjusted return was 0.039 for random selection, 0.1
 
 Changing the approval share anywhere between 30% and 60% gives almost the same result, and so does the held-out data (dashed) that was checked once, after the rule had been fixed in advance.
 
-**Role:** I built the shared pipeline (data cleaning and leakage removal, returns from actual cash flows (IRR), training restricted to information available at approval) and the pre-registration process, and ran the final test. The per-loan Sharpe selection rule (stages 46–48) was adopted from a teammate's version. Six-person team project, Seoul National University ABS FinTech programme.
+**Role:** Owned the pipeline code and the decision log, and designed the evaluation and validation procedure. The final selection metric (per-loan Sharpe, stages 46–48) came from a teammate's version, which I merged and ran once on test. Six-person team project, Seoul National University ABS FinTech programme.
 
 **Limitations:** no recession occurred in the period analysed (loans issued 2013–16), and the final held-out data is other loans from the same period. The ordering of default probabilities was reliable, but the probability values themselves were not accurate. An investor who cares about return per dollar is better served by ordering on expected return.
 
