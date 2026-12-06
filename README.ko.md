@@ -7,7 +7,6 @@
 
 그래서 P2P 대출 투자자가 매달 신청서를 받을 때, 신청 당시 정보만으로 "못 갚을 확률"을 예측하고 그 확률이 낮은 대출부터 40%만 승인하는 규칙을 만들었습니다.
 
-최종 보고서: [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
 
 ![같은 40%를 골라도 무엇으로 고르느냐에 따라 위험 대비 수익이 3배](docs/notes/final_report/fig/fig_hero.png)
 
