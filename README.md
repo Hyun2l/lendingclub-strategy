@@ -7,7 +7,6 @@ Splitting loans from the same year and the same sub-grade by borrower income, th
 
 So, for a P2P investor receiving a month of applications, this project builds a rule that estimates the probability of default from information available at application time and approves only the safest 40%.
 
-
 ![Same 40% approved, three times the risk-adjusted return depending on how you choose](docs/notes/final_report/fig/fig_hero_en.png)
 
 Approving the same 40%, risk-adjusted return was 0.039 for random selection, 0.101 for lowest interest rate, and 0.126 for the proposed rule, while the share of money not repaid fell from 14.8% to 7.6%.
