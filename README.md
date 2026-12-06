@@ -7,8 +7,6 @@ Splitting loans from the same year and the same sub-grade by borrower income, th
 
 So, for a P2P investor receiving a month of applications, this project builds a rule that estimates the probability of default from information available at application time and approves only the safest 40%.
 
-Team final report (Korean): [LC_final_report.pdf](docs/notes/final_report/LC_final_report.pdf)
-
 ![Same 40% approved, three times the risk-adjusted return depending on how you choose](docs/notes/final_report/fig/fig_hero_en.png)
 
 Approving the same 40%, risk-adjusted return was 0.039 for random selection, 0.101 for lowest interest rate, and 0.126 for the proposed rule, while the share of money not repaid fell from 14.8% to 7.6%.
@@ -19,7 +17,7 @@ Approving the same 40%, risk-adjusted return was 0.039 for random selection, 0.1
 
 Changing the approval share anywhere between 30% and 60% gives almost the same result, and so does the held-out data (dashed) that was checked once, after the rule had been fixed in advance.
 
-**Role:** I built the shared pipeline (data cleaning and leakage removal, returns from actual cash flows (IRR), training restricted to information available at approval) and the pre-registration process, and ran the final test. The per-loan Sharpe selection rule (stages 46–48) was adopted from a teammate's version. The final report was written by three of us. Six-person team project, Seoul National University ABS FinTech programme.
+**Role:** Owned the pipeline code and the decision log, and designed the evaluation and validation procedure. The final selection metric (per-loan Sharpe, stages 46–48) came from a teammate's version, which I merged and ran once on test. Six-person team project, Seoul National University ABS FinTech programme.
 
 **Limitations:** no recession occurred in the period analysed (loans issued 2013–16), and the final held-out data is other loans from the same period. The ordering of default probabilities was reliable, but the probability values themselves were not accurate. An investor who cares about return per dollar is better served by ordering on expected return.
 
@@ -36,7 +34,6 @@ Following the return calculation used in prior work, "approving everything does 
 <details>
 <summary>Final result</summary>
 
-- Final report: [`docs/notes/final_report/LC_final_report.pdf`](docs/notes/final_report/LC_final_report.pdf) (editable Word version `docs/notes/LC_final_report-3.docx`)
 - Proposal: each month, approve 30–60% (40% as the representative choice) of applications ordered by the default probability estimated by a point-in-time LightGBM, and hold the remaining capital in 3-year treasuries.
 - Official test (2026-11-26, run once, protocol v2.4.1): per-loan Sharpe 0.126 (train 0.124). Against random selection at the same share +0.087, and against lowest interest rate +0.025, so both verdicts passed. Results are in `results/test_v2_4/`.
 - Decisions by stage are in `docs/decisions.md`; claims, failures and corrections per experiment are in `docs/research_log.md`.
@@ -80,7 +77,7 @@ python scripts/47_test_evaluate_v2_4.py <test file>  # official test verdict (al
 | `results/` | results of the shared pipeline |
 | `notebooks/` | exploratory notebooks and early experiments |
 | `notebooks/evidence/` | evidence experiments used to choose a direction; summary in `RESULTS.md` |
-| `docs/notes/` | final report (`final_report/`), team report, lecture notes and cheat sheets |
+| `docs/notes/` | team report, lecture notes and cheat sheets |
 | `docs/test_protocol_*.md` | test evaluation rules by version (final v2.4.1) |
 </details>
 
