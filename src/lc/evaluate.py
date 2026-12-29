@@ -1,8 +1,10 @@
 """승인 결정(approve: 0/1 배열)의 성과를 여러 기준으로 잰다."""
 import numpy as np
 import pandas as pd
+from sklearn.metrics import brier_score_loss, roc_auc_score
 
 from . import returns
+from .config import FEE, QS
 
 
 def loan_sharpe(excess, approve):
@@ -35,6 +37,50 @@ def cohort_irr(d, approve, fee=0.01):
         v = returns.pooled_irr(d.iloc[sel], fee=fee) if len(sel) else tb  # 전부 거절하면 국채
         rows.append((ym, v, tb, len(sel) / len(idx)))
     return pd.DataFrame(rows, columns=['ym', 'irr', 'tb', 'approve_rate']).set_index('ym')
+
+
+def excess_table(e, score):
+    """점수 상위 q를 승인할 때의 (발행월 묶음 IRR - 국채). 행은 발행월, 열은 승인비율."""
+    cols = {}
+    for q in QS:
+        c = cohort_irr(e, score >= np.quantile(score, 1 - q), fee=FEE)
+        cols[q] = c['irr'] - c['tb']
+    return pd.DataFrame(cols)
+
+
+def random_excess_table(e, draws=5):
+    """무작위 승인의 excess_table(평균). 선별 가치 = excess_table - 이 표."""
+    return sum(excess_table(e, np.random.default_rng(100 + k).random(len(e))) for k in range(draws)) / draws
+
+
+def within_grade_selection(e, approve):
+    """등급 배분 효과를 뺀, 등급 안에서 고른 효과(대출 금액 가중)."""
+    w = e['funded_amnt'].to_numpy()
+    sel = 0.0
+    for ix in e.groupby('grade', observed=True).indices.values():
+        chosen = ix[approve[ix]]
+        rb = returns.pooled_irr(e.iloc[ix], fee=FEE)
+        rs = returns.pooled_irr(e.iloc[chosen], fee=FEE) if len(chosen) >= 30 else rb
+        sel += w[ix].sum() / w.sum() * (rs - rb)
+    return sel
+
+
+def expected_excess(p, r, lgd, tb):
+    """기대 초과수익 s = (1-p)r - p*LGD - tb."""
+    return (1 - p) * r - p * lgd - tb
+
+
+def model_metrics(ev, p, lgd, random_table):
+    """부도확률 p 하나의 채점: AUC, Brier, 선별 가치, 승인 50%에서 등급 안 선별."""
+    score = expected_excess(p, ev['r'].to_numpy(), lgd, ev['tb'].to_numpy())
+    return {'AUC': roc_auc_score(ev['bad'], p), 'Brier': brier_score_loss(ev['bad'], p),
+            '선별 가치': float((excess_table(ev, score) - random_table).to_numpy().mean()),
+            '등급 안 선별': within_grade_selection(ev, score >= np.quantile(score, 0.5))}
+
+
+def years_better(a, b):
+    """연도별 표 a가 b보다 확실히 나은 연도 수(선별 가치 0.1%p 초과 또는 AUC 0.002 초과)."""
+    return int(((a['선별 가치'] - b['선별 가치'] > 0.001) | (a['AUC'] - b['AUC'] > 0.002)).sum())
 
 
 def summarize(d, approve, fee=0.01):

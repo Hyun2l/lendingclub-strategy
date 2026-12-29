@@ -7,30 +7,31 @@
 판정(결정 47절): 양방향 모두 손실이 작은 규칙이 있으면 말하는 방식에만 반영.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import experiment
+from lc.config import QS, RESULTS
+from lc.portfolio import LoanSharpe, block_index, random_share, tie_break, top_share
 
-SRC = (Path(__file__).parent / '46_sharpe_v2_4.py').read_text()
-exec(SRC[:SRC.index('# ---------- 2. 후보 28개')])
-
+log = experiment.Log()
+ev = experiment.walk_forward(*experiment.load(), log)
+loans = LoanSharpe(ev, experiment.loan_excess(ev, log))
 yr = ev['issue_year'].to_numpy()
-r = ev['r'].to_numpy()
-V2 = {q: by_month_top(SCORES['V2 부도확률 낮은 순'], q) for q in QS9}
-RND = {q: [by_month_top(np.random.default_rng(500 + k).random(n), q) for k in range(10)] for q in QS9}
-RATE40 = by_month_top(-r + jit, 0.4)
+r, jit = ev['r'].to_numpy(), tie_break(len(ev))
+V2 = {q: top_share(ev, -ev['p'].to_numpy() + jit, q) for q in QS}
+RND40 = [random_share(ev, 0.4, 500 + k) for k in range(10)]
+RATE40 = top_share(ev, -r + jit, 0.4)
 HALVES = {'2013-14': np.isin(yr, [2013, 2014]), '2015-16': np.isin(yr, [2015, 2016])}
 
 
 def half_curve(h):
     m = HALVES[h]
-    mi = np.unique(MI[m])
-    k = len(mi)
-    st = np.random.default_rng(2026).integers(0, k - BLOCK + 1, size=(B, int(np.ceil(k / BLOCK))))
-    bix = mi[np.minimum(np.concatenate([np.arange(BLOCK)[None, :] + st[:, [j]] for j in range(st.shape[1])], axis=1)[:, :k], k - 1)]
+    half = np.unique(loans.month[m])
+    index = half[block_index(len(half))]
     sh, se = {}, {}
     for q, a in V2.items():
-        sh[q] = evaluate.loan_sharpe(X[m], a[m])
-        S1, S2, N = month_sums(np.where(a, X, 0.0))
-        se[q] = sharpe_from(S1[bix].sum(1), S2[bix].sum(1), N[bix].sum(1)).std()
+        sh[q] = loans.value(a, m)
+        se[q] = loans.bootstrap(a, index).std()
     return pd.Series(sh), pd.Series(se)
 
 
@@ -38,7 +39,7 @@ def rules(sh, se):
     qb = sh.idxmax()
     ok = sh.index[sh >= sh[qb] - se[qb]].to_numpy()
     med = np.median(ok)
-    grid = np.array(QS9)
+    grid = np.array(QS)
     dist = np.abs(grid - med)
     plateau = grid[np.flatnonzero(np.isclose(dist, dist.min()))].max()
     return {'최고값': qb, '평평한 구간 가운데': round(float(plateau), 1), '고정 50%': 0.5}, ok
@@ -55,21 +56,21 @@ for src, dst in [('2013-14', '2015-16'), ('2015-16', '2013-14')]:
                      '적용 기간 최고': sh_d.max(), '손실': sh_d.max() - sh_d[q]})
 R = pd.DataFrame(rows)
 log('\n== 반으로 나눠 고르고 다른 반에 적용\n' + R.round(4).to_string(index=False))
-full_rules, full_ok = rules(pd.Series({q: evaluate.loan_sharpe(X, a) for q, a in V2.items()}),
-                            pd.Series({q: pd.read_csv(RESULTS / '46_sharpe_grid.csv').query("전략 == 'V2 부도확률 낮은 순' and 승인비율 == @q")['SE'].iloc[0] for q in QS9}))
+full_rules, full_ok = rules(pd.Series({q: loans.value(a) for q, a in V2.items()}),
+                            pd.Series({q: pd.read_csv(RESULTS / '46_sharpe_grid.csv').query("전략 == 'V2 부도확률 낮은 순' and 승인비율 == @q")['SE'].iloc[0] for q in QS}))
 log(f'\ntrain 전체: 1 SE 안 q {", ".join(f"{q:.0%}" for q in full_ok)}, 규칙별 선택 {full_rules}')
 
 yrows = []
-for Y in range(2013, 2017):
+for Y in experiment.YEARS:
     m = yr == Y
-    s2 = evaluate.loan_sharpe(X[m], V2[0.4][m])
-    srnd = np.mean([evaluate.loan_sharpe(X[m], a[m]) for a in RND[0.4]])
+    s2 = loans.value(V2[0.4], m)
+    srnd = np.mean([loans.value(a, m) for a in RND40])
     yrows.append({'발행연도': Y, '전체 부도율': ev['bad'].to_numpy()[m].mean(), 'V2 40%': s2, '무작위 40%': srnd,
-                  '금리 낮은 순 40%': evaluate.loan_sharpe(X[m], RATE40[m]), '전부 승인': evaluate.loan_sharpe(X[m], np.ones(m.sum(), bool)),
-                  'V2 - 무작위': s2 - srnd, 'V2 - 금리 낮은 순': s2 - evaluate.loan_sharpe(X[m], RATE40[m])})
+                  '금리 낮은 순 40%': loans.value(RATE40, m), '전부 승인': loans.value(np.ones(len(ev), bool), m),
+                  'V2 - 무작위': s2 - srnd, 'V2 - 금리 낮은 순': s2 - loans.value(RATE40, m)})
 Yt = pd.DataFrame(yrows)
 log('\n== 발행연도별(40%)\n' + Yt.round(4).to_string(index=False))
-log(f'\n총 {(time.time() - t0) / 60:.1f}분')
+log(f'\n총 {experiment.elapsed()}')
 R.round(5).to_csv(RESULTS / '51_q_rules.csv', index=False)
 Yt.round(5).to_csv(RESULTS / '51_by_year.csv', index=False)
-(RESULTS / '51_q_rule_stability.log').write_text('\n'.join(LOG))
+log.save(RESULTS / '51_q_rule_stability.log')

@@ -2,22 +2,24 @@
 선택 규칙은 v2.4 그대로(건별 Sharpe 최고, 넷째 자리 동점이면 승인비율이 큰 쪽). 누수 점검용 건수도 센다.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import asof, experiment
+from lc.config import QS, RESULTS
+from lc.portfolio import LoanSharpe, top_share, v2_4_scores
 
-SRC = (Path(__file__).parent / '46_sharpe_v2_4.py').read_text()
-exec(SRC[:SRC.index('# ---------- 2. 후보 28개')])
-
+log = experiment.Log()
+d, X = experiment.load()
+ev = experiment.walk_forward(d, X, log)
+loans = LoanSharpe(ev, experiment.loan_excess(ev, log))
 P = pd.read_parquet(RESULTS / '50_p.parquet')
 assert (P['ym'].to_numpy() == ev['ym'].to_numpy()).all() and np.allclose(P['p'].to_numpy(), ev['p'].to_numpy(), atol=1e-3)
 rows = []
 for lab, p in [('기존 p', ev['p'].to_numpy()), ('생존 p', P['p_surv'].to_numpy())]:
-    sc = {'V1 기대수익 순': (1 - p) * ev['r'].to_numpy() - p * ev['lgd'].to_numpy() - TB + jit,
-          'V2 부도확률 낮은 순': -p + jit,
-          'V4 위험조정 순': evaluate.risk_adjusted_score(p, ev['r'], ev['lgd'], ev['tb']) + jit}
-    for nm, s in sc.items():
-        for q in QS9:
-            rows.append({'p': lab, '전략': nm, '승인비율': q, '건별 Sharpe': evaluate.loan_sharpe(X, by_month_top(s, q))})
-    rows.append({'p': lab, '전략': '전부 승인', '승인비율': 1.0, '건별 Sharpe': evaluate.loan_sharpe(X, np.ones(n, bool))})
+    for nm, s in v2_4_scores(ev, p).items():
+        for q in QS:
+            rows.append({'p': lab, '전략': nm, '승인비율': q, '건별 Sharpe': loans.value(top_share(ev, s, q))})
+    rows.append({'p': lab, '전략': '전부 승인', '승인비율': 1.0, '건별 Sharpe': loans.value(np.ones(len(ev), bool))})
 G = pd.DataFrame(rows)
 for lab in ['기존 p', '생존 p']:
     g = G[G['p'] == lab].copy()
@@ -36,4 +38,4 @@ log(f'\n누수 점검(2016-01-01): 대상 {len(sub):,}건')
 log(f'  사건으로 쓴 부도(tau <= E): {(res & (bad == 1) & (tau <= E)).sum():,}건')
 log(f'  최종 미종결인데 마지막 납부가 E 이전(살아 있다고 둔 행): {(~res & (tau <= E)).sum():,}건')
 G.round(5).to_csv(RESULTS / '52_survival_all_candidates.csv', index=False)
-(RESULTS / '52_survival_all_candidates.log').write_text('\n'.join(LOG))
+log.save(RESULTS / '52_survival_all_candidates.log')

@@ -23,3 +23,9 @@ def test_training_set_has_no_future_loans():
     d = frame()
     tr = asof.training_set(d, '2015-03-01')
     assert (tr['ym'] < pd.Timestamp('2015-03-01')).all()
+
+
+def test_loss_given_default_uses_defaults_only():
+    # 부도 두 건이 각각 40%, 20%를 갚음: 평균 손실률 0.7. 다 갚은 대출은 넣지 않는다
+    d = pd.DataFrame({'bad': [1, 1, 0], 'funded_amnt': [1000.0, 500.0, 1000.0], 'total_pymnt': [400.0, 100.0, 1100.0]})
+    assert abs(asof.loss_given_default(d) - 0.7) < 1e-12

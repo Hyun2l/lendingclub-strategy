@@ -14,12 +14,15 @@
 - 등급 간 공정성: 등급별 발행월 초과수익의 Sharpe가 A~G에서 단조롭게 움직이지 않으면 '등급 간 가격 대체로 공정', 단조 감소면 '안전한 등급이 위험 대비 유리'.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import experiment, returns
+from lc.config import FEE, QS, RESULTS
+from lc.portfolio import MonthlyPortfolio, block_index, random_share, sharpe, top_share
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
-
-sharpe = lambda x: x.mean() / x.std(ddof=1)
+ev = experiment.walk_forward(*experiment.load())
+port = MonthlyPortfolio(ev)
+months, grp = port.months, port.groups
 TBv = ev['tb'].to_numpy()
 R_loan = ((ev['fv'] / ev['funded_amnt']) ** (12 / 36) - 1).to_numpy()
 x_loan = R_loan - TBv
@@ -39,7 +42,7 @@ rules = {'기대수익 순': ev['s_er'].to_numpy(), '부도확률 낮은 순': -
 rows = []
 for nm, s in list(rules.items()) + [('무작위', None)]:
     for q in QS:
-        draws = [top(np.random.default_rng(100 + k).random(len(ev)), q) for k in range(5)] if s is None else [top(s, q)]
+        draws = [random_share(ev, q, 100 + k, 'issue_year') for k in range(5)] if s is None else [top_share(ev, s, q, 'issue_year')]
         acc = []
         for a in draws:
             xa = x_loan[a]
@@ -91,10 +94,7 @@ for nm, sig in signals.items():
     ls_rows.append({'신호': nm, '롱 - 숏(%p)': 100 * sp.mean(), '양수 달 비율': (sp > 0).mean(), '스프레드 Sharpe': sharpe(sp),
                     '롱 - 전체(롱온리, %p)': 100 * (rl - allm).mean()})
 LS = pd.DataFrame(ls_rows)
-n = len(months)
-rng = np.random.default_rng(2026)
-starts = rng.integers(0, n - BLOCK + 1, size=(B, int(np.ceil(n / BLOCK))))
-idx = np.concatenate([np.arange(BLOCK)[None, :] + starts[:, [j]] for j in range(starts.shape[1])], axis=1)[:, :n]
+idx = block_index(len(months))
 lo_, hi_ = [], []
 for nm in LS['신호']:
     bs = ls_series[nm][idx].mean(axis=1)
@@ -130,4 +130,4 @@ print(G.round(3).to_string(index=False))
 sh = G.set_index('등급')['Sharpe']
 mono = sh.is_monotonic_decreasing
 print('등급 간 판정:', '안전한 등급이 위험 대비 유리(단조 감소)' if mono else '단조 아님 -> 등급 간 가격 대체로 공정')
-print(f'총 {(time.time() - t0) / 60:.1f}분')
+print(f'총 {experiment.elapsed()}')

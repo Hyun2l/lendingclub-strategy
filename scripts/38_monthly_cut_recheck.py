@@ -8,70 +8,45 @@
 판정(사전 고정): (a) 90% 구간 하한 > 0 이면 '선별 가치 유지'. (b) 허들마다 Sharpe 1위 규칙과 수익 1위 규칙을 그대로 보고(판정 없음, 지도 작성).
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import benchmarks, experiment
+from lc.config import QS, RESULTS
+from lc.portfolio import MonthlyPortfolio, block_index, random_share, sharpe, tie_break, top_share
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
-from lc import benchmarks  # noqa: E402
-
-sharpe = lambda x: x.mean() / x.std(ddof=1)
-rng = np.random.default_rng(11)
-jit = rng.random(len(ev)) * 1e-6
+ev = experiment.walk_forward(*experiment.load())
+port = MonthlyPortfolio(ev)
 BAA = np.asarray(benchmarks.benchmark(ev, '회사채 BAA'), float)
 acc = ev['acc_open_past_24mths'].to_numpy(float)
 
-
-def cut(score, q, keys):
-    a = np.zeros(len(ev), bool)
-    for _, ix in ev.groupby(keys, observed=True).indices.items():
-        s = score[ix]
-        a[ix] = s >= np.quantile(s, 1 - q)
-    return a
-
-
-def pool_series(a, hurdle):
-    """발행월별 (승인 묶음 IRR - 허들)과 포트폴리오 초과 = 비중 × 그 값."""
-    pool, port = [], []
-    for m in months:
-        ix = grp[m]
-        sel = ix[a[ix]]
-        h = hurdle[ix].mean()
-        r = returns.pooled_irr(ev.iloc[sel], fee=FEE) - h if len(sel) else 0.0
-        pool.append(r)
-        port.append(P_amt[sel].sum() / P_amt[ix].sum() * r)
-    return np.array(pool), np.array(port)
-
-
 # (a) 선별 가치, 발행월 컷
+jit = tie_break(len(ev))
 er = ev['s_er'].to_numpy() + jit
 f = []
 for q in QS:
-    ps = pool_series(cut(er, q, 'ym'), TB)[0]
-    rs = np.mean([pool_series(cut(np.random.default_rng(100 + k).random(len(ev)), q, 'ym'), TB)[0] for k in range(5)], axis=0)
+    ps = port.pool(top_share(ev, er, q))[1]
+    rs = np.mean([port.pool(random_share(ev, q, 100 + k))[1] for k in range(5)], axis=0)
     f.append(ps - rs)
 f = np.mean(f, axis=0)
-n = len(f)
-st = np.random.default_rng(2026).integers(0, n - BLOCK + 1, size=(B, int(np.ceil(n / BLOCK))))
-ix = np.concatenate([np.arange(BLOCK)[None, :] + st[:, [j]] for j in range(st.shape[1])], axis=1)[:, :n]
-bs = f[ix].mean(axis=1)
+bs = f[block_index(len(f))].mean(axis=1)
 print(f'(a) 선별 가치(발행월 컷): {100 * f.mean():.2f}%p, 90% 구간 {100 * np.quantile(bs, 0.05):.2f}~{100 * np.quantile(bs, 0.95):.2f}, 양수 달 {(f > 0).mean():.2f}', flush=True)
 
 # (b) 허들 4단계 × 규칙
-hurdles = {'국채': TB, '국채+1%p': TB + 0.01, '국채+2%p': TB + 0.02, 'BAA': BAA}
+hurdles = {'국채': port.tb, '국채+1%p': port.tb + 0.01, '국채+2%p': port.tb + 0.02, 'BAA': BAA}
 rows = []
 for q in (0.3, 0.5):
-    rules = {'기대수익 순': cut(er, q, 'ym'), '부도확률 순': cut(-ev['p'].to_numpy() + jit, q, 'ym'),
-             '단순 규칙(계좌 개설)': cut(-acc + jit, q, ['ym', 'grade'])}
-    rnd = [cut(np.random.default_rng(100 + k).random(len(ev)), q, 'ym') for k in range(5)]
+    rules = {'기대수익 순': top_share(ev, er, q), '부도확률 순': top_share(ev, -ev['p'].to_numpy() + jit, q),
+             '단순 규칙(계좌 개설)': top_share(ev, -acc + jit, q, ['ym', 'grade'])}
+    rnd = [random_share(ev, q, 100 + k) for k in range(5)]
     for hn, h in hurdles.items():
         for nm, a in rules.items():
-            port = pool_series(a, h)[1]
-            rows.append({'승인비율': q, '허들': hn, '규칙': nm, '포트폴리오 Sharpe': sharpe(port), '평균 초과(%p)': 100 * port.mean(),
-                         '허들 이하 달': int((port <= 0).sum())})
-        ports = [pool_series(a, h)[1] for a in rnd]
+            ex = port.excess(a, h)
+            rows.append({'승인비율': q, '허들': hn, '규칙': nm, '포트폴리오 Sharpe': sharpe(ex), '평균 초과(%p)': 100 * ex.mean(),
+                         '허들 이하 달': int((ex <= 0).sum())})
+        ports = [port.excess(a, h) for a in rnd]
         rows.append({'승인비율': q, '허들': hn, '규칙': '무작위(5회)', '포트폴리오 Sharpe': np.mean([sharpe(p) for p in ports]),
                      '평균 초과(%p)': 100 * np.mean([p.mean() for p in ports]), '허들 이하 달': np.mean([(p <= 0).sum() for p in ports])})
-    print('승인', q, '완료', f'{(time.time() - t0) / 60:.1f}분', flush=True)
+    print('승인', q, '완료', experiment.elapsed(), flush=True)
 T = pd.DataFrame(rows)
 T.round(3).to_csv(RESULTS / '38_monthly_cut_recheck.csv', index=False)
 pd.set_option('display.width', 200)

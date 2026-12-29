@@ -16,22 +16,21 @@ F. LC 입장(가격 정보 없는 모델): 금리, 등급, 세부등급, 월 상
    'LC가 매긴 가격 밖에도 정보가 있다'.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from sklearn.metrics import roc_auc_score
+from lc import evaluate, experiment, models, returns
+from lc.config import FEE
+from lc.portfolio import MonthlyPortfolio, block_index, random_share, sharpe, top_share
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
+d, X = experiment.load()
+ev = experiment.walk_forward(d, X)
+port = MonthlyPortfolio(ev)
+rng = np.random.default_rng(2026)
 
-sharpe = lambda x: x.mean() / x.std(ddof=1)
-rng0 = np.random.default_rng(2026)
 
-
-def boot_lo(x, b=2000, block=6):
-    n = len(x)
-    st = rng0.integers(0, max(1, n - block + 1), size=(b, int(np.ceil(n / block))))
-    ix = np.concatenate([np.arange(block)[None, :] + st[:, [j]] for j in range(st.shape[1])], axis=1)[:, :n]
-    ix = np.minimum(ix, n - 1)
-    bs = x[ix].mean(axis=1)
-    return np.quantile(bs, 0.05), np.quantile(bs, 0.95)
+def boot_90(x):
+    return np.quantile(x[block_index(len(x), rng)].mean(axis=1), [0.05, 0.95])
 
 
 def ls_spread(df, sig, frac=0.3):
@@ -71,7 +70,6 @@ def grade_table(df):
     return pd.DataFrame(rows)
 
 
-out = {}
 # ---------- A. 연도별 롱숏 ----------
 sigA = {'기대수익 점수': ev['s_er'].to_numpy(), '계좌 개설(적을수록)': -ev['acc_open_past_24mths'].to_numpy(float),
         '연소득': ev['annual_inc'].to_numpy(float), 'FICO': ev['fico_range_low'].to_numpy(float)}
@@ -88,32 +86,11 @@ f = (ev['initial_list_status'].astype(str) == 'f').to_numpy()
 print('\n== B. 조각 대출(f) 비중 by 연도:', ev.groupby('issue_year')['initial_list_status'].apply(lambda s: (s.astype(str) == 'f').mean()).round(2).to_dict())
 evf = ev[f].reset_index(drop=True)
 spf = ls_spread(evf, evf['s_er'].to_numpy())
-lo, hi = boot_lo(spf.to_numpy())
+lo, hi = boot_90(spf.to_numpy())
 print(f'f만 기대수익 롱숏 {100 * spf.mean():.2f}%p, 90% 구간 {100 * lo:.2f}~{100 * hi:.2f}, 양수 달 {(spf > 0).mean():.2f}')
-grp_f = evf.groupby('ym').indices
-Pf, FVf, TBf = evf['funded_amnt'].to_numpy(float), evf['fv'].to_numpy(float), evf['tb'].to_numpy(float)
-
-
-def mexcess_f(a):
-    vals = []
-    for m in sorted(grp_f):
-        ix = grp_f[m]
-        sel = ix[a[ix]]
-        tb = TBf[ix].mean()
-        w = Pf[sel].sum() / Pf[ix].sum()
-        vals.append(w * (returns.pooled_irr(evf.iloc[sel], fee=FEE) - tb) if len(sel) else 0.0)
-    return np.array(vals)
-
-
-def top_f(score, q):
-    a = np.zeros(len(evf), bool)
-    for _, ix in evf.groupby('issue_year').indices.items():
-        a[ix] = score[ix] >= np.quantile(score[ix], 1 - q)
-    return a
-
-
+port_f = MonthlyPortfolio(evf)
 for q in (0.3, 0.5):
-    e1, e2 = mexcess_f(top_f(evf['s_er'].to_numpy(), q)), mexcess_f(top_f(-evf['p'].to_numpy(), q))
+    e1, e2 = (port_f.excess(top_share(evf, evf[c].to_numpy() * sign, q, 'issue_year')) for c, sign in [('s_er', 1), ('p', -1)])
     print(f'f, 승인 {int(q * 100)}%: 기대수익 순 Sharpe {sharpe(e1):.2f} / 수익 {100 * e1.mean():.2f}%p, 부도확률 순 Sharpe {sharpe(e2):.2f} / 수익 {100 * e2.mean():.2f}%p')
 
 # ---------- C. 60개월 ----------
@@ -122,7 +99,7 @@ print('\n== C. 60개월(2013~14) 종결 비율', round(d60['resolved'].mean(), 3
 e60 = returns.attach_treasury(d60[d60['resolved']]).reset_index(drop=True)
 print(grade_table(e60).round(2).to_string(index=False))
 sp60 = ls_spread(e60, -e60['acc_open_past_24mths'].to_numpy(float))
-lo, hi = boot_lo(sp60.to_numpy())
+lo, hi = boot_90(sp60.to_numpy())
 print(f'60개월 계좌 개설 롱숏 {100 * sp60.mean():.2f}%p, 90% 구간 {100 * lo:.2f}~{100 * hi:.2f}, 양수 달 {(sp60 > 0).mean():.2f}', flush=True)
 
 # ---------- D. 위기 시기 ----------
@@ -137,25 +114,14 @@ QE = [0.3, 0.5]
 ac = ev['acc_open_past_24mths'].to_numpy(float)
 
 
-def top_within_grade(score, q):
-    a = np.zeros(len(ev), bool)
-    for _, ix in ev.groupby(['issue_year', 'grade'], observed=True).indices.items():
-        s = score[ix]
-        ok = ~np.isnan(s)
-        if ok.sum() == 0:
-            continue
-        a[ix[ok]] = s[ok] >= np.quantile(s[ok], 1 - q)
-    return a
-
-
 print('\n== E. 단순 규칙(등급 안 계좌 개설 적은 순)')
 for q in QE:
     res = {}
-    for nm, a in [('단순 규칙', top_within_grade(-ac, q)), ('기대수익 순', top(ev['s_er'].to_numpy(), q)),
-                  ('부도확률 순', top(-ev['p'].to_numpy(), q))]:
-        e = monthly_excess(a)[0]
+    for nm, a in [('단순 규칙', top_share(ev, -ac, q, ['issue_year', 'grade'])), ('기대수익 순', top_share(ev, ev['s_er'].to_numpy(), q, 'issue_year')),
+                  ('부도확률 순', top_share(ev, -ev['p'].to_numpy(), q, 'issue_year'))]:
+        e = port.excess(a)
         res[nm] = (e.mean(), sharpe(e))
-    rnd = np.mean([monthly_excess(top(np.random.default_rng(100 + k).random(len(ev)), q))[0].mean() for k in range(5)])
+    rnd = np.mean([port.excess(random_share(ev, q, 100 + k, 'issue_year')).mean() for k in range(5)])
     sv_rule, sv_er = res['단순 규칙'][0] - rnd, res['기대수익 순'][0] - rnd
     print(f'승인 {int(q * 100)}%: ' + ', '.join(f'{k} 수익 {100 * v[0]:.2f}%p Sharpe {v[1]:.2f}' for k, v in res.items())
           + f' | 선별 가치 단순 {100 * sv_rule:.2f} vs 기대수익 {100 * sv_er:.2f}%p -> 비율 {sv_rule / sv_er:.2f}')
@@ -163,24 +129,18 @@ for q in QE:
 # ---------- F. 가격 정보 없는 모델 ----------
 PRICE = {'r', 'grade', 'sub_grade', 'installment', 'int_rate'}
 print('\n== F. 가격 정보 없는 모델', flush=True)
-pf, aucs = np.zeros(len(ev)), []
-for Y in range(2013, 2017):
-    tr = asof.training_set(d, f'{Y}-01-01')
-    tri, ytr = tr.index, tr['bad'].to_numpy()
-    usable = [c for c in feats if X0.loc[tri, c].nunique(dropna=True) > 1 and c not in PRICE]
-    evi = d.index[(d['issue_year'] == Y) & d['resolved'] & (d['term_m'] == 36)]
-    pY = np.mean([fit_lgb(X0.loc[tri, usable], ytr, s).predict_proba(X0.loc[evi, usable])[:, 1] for s in SEEDS], axis=0)
-    m = (ev['issue_year'] == Y).to_numpy()
-    pf[m] = pY
-    aucs.append(roc_auc_score(ev.loc[m, 'bad'], pY))
-    print(Y, f'AUC 가격 없음 {aucs[-1]:.3f} vs 기본 {roc_auc_score(ev.loc[m, "bad"], ev.loc[m, "p"]):.3f}', flush=True)
-lgd_vec = ev['issue_year'].map({Y: asof.loss_given_default(asof.training_set(d, f'{Y}-01-01')) for Y in range(2013, 2017)}).to_numpy()
-s_nf = (1 - pf) * ev['r'].to_numpy() - pf * lgd_vec - ev['tb'].to_numpy()
+p_free = np.zeros(len(ev))
+for S in experiment.yearly(d, X):
+    cols = [c for c in S.Xt if c not in PRICE]
+    m = (ev['issue_year'] == S.year).to_numpy()
+    p_free[m] = models.lgbm_pd(S.Xt[cols], S.y, S.Xe[cols])
+    print(S.year, f'AUC 가격 없음 {roc_auc_score(ev.loc[m, "bad"], p_free[m]):.3f} vs 기본 {roc_auc_score(ev.loc[m, "bad"], ev.loc[m, "p"]):.3f}', flush=True)
+s_nf = evaluate.expected_excess(p_free, ev['r'].to_numpy(), ev['lgd'].to_numpy(), ev['tb'].to_numpy())
 for q in QE:
-    e_nf = monthly_excess(top(s_nf, q))[0]
-    e_er = monthly_excess(top(ev['s_er'].to_numpy(), q))[0]
+    e_nf = port.excess(top_share(ev, s_nf, q, 'issue_year'))
+    e_er = port.excess(top_share(ev, ev['s_er'].to_numpy(), q, 'issue_year'))
     print(f'승인 {int(q * 100)}%: 가격 없는 모델 수익 {100 * e_nf.mean():.2f}%p Sharpe {sharpe(e_nf):.2f} | 기본 {100 * e_er.mean():.2f}%p {sharpe(e_er):.2f}')
-spnf = ls_spread(ev, -pf)
-lo, hi = boot_lo(spnf.to_numpy())
+spnf = ls_spread(ev, -p_free)
+lo, hi = boot_90(spnf.to_numpy())
 print(f'가격 없는 모델 PD 등급 중립 롱숏 {100 * spnf.mean():.2f}%p, 90% 구간 {100 * lo:.2f}~{100 * hi:.2f}, 양수 달 {(spnf > 0).mean():.2f}')
-print(f'총 {(time.time() - t0) / 60:.1f}분')
+print(f'총 {experiment.elapsed()}')

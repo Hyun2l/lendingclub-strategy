@@ -11,58 +11,36 @@ LightGBM에 가용성 규칙(학습 가용률 50% 미만 변수 제외)을 적�
 가용성 규칙 LightGBM은 test 프로토콜을 바꾸지 않는다. 민감도 보고용이다.
 """
 import _path  # noqa: F401
-from pathlib import Path
-
-SRC = (Path(__file__).parent / '23_models_final.py').read_text()
-exec(SRC[:SRC.index('LGB_GRID = ')])
-
-import xgboost as xgb  # noqa: E402
+import numpy as np
+import pandas as pd
+from lc import evaluate, experiment, models
+from lc.config import RESULTS, SEEDS
+from lc.models import Linear, as_codes, choose_C, fit_lgbm_pd
 
 B = 10000
-
-
-def monthly(e, s):
-    """발행월별 (IRR - 국채)를 승인비율 9개에 걸쳐 평균한 값."""
-    return pd.concat([(lambda c: c['irr'] - c['tb'])(evaluate.cohort_irr(e, s >= np.quantile(s, 1 - q), fee=FEE)) for q in QS], axis=1).mean(axis=1)
-
-
+d, X, E = experiment.load(extended=True)
 months = []
-for Y in range(2013, 2018):
-    tr = asof.training_set(d, f'{Y}-01-01')
-    tri, ytr = tr.index, tr['bad'].to_numpy()
-    usable = [c for c in feats if X0.loc[tri, c].nunique(dropna=True) > 1]
-    avail = X0.loc[tri, usable].notna().mean()
-    usable_av = [c for c in usable if avail[c] >= 0.5]
-    evi = d.index[(d['issue_year'] == Y) & d['resolved'] & (d['term_m'] == 36)]
-    ev = returns.attach_treasury(d.loc[evi]).reset_index(drop=True)
-    lgd = asof.loss_given_default(tr)
-    r, tb = ev['r'].to_numpy(), ev['tb'].to_numpy()
-    rnd = pd.concat([monthly(ev, np.random.default_rng(100 + k).random(len(ev))) for k in range(5)], axis=1).mean(axis=1)
-    Xt, Xe = X0.loc[tri, usable], X0.loc[evi, usable]
-    Xc_t, Xc_e = Xt.copy(), Xe.copy()
-    for c in [c for c in cats_all if c in usable]:
-        Xc_t[c], Xc_e[c] = Xc_t[c].cat.codes.astype('float32'), Xc_e[c].cat.codes.astype('float32')
+for S in experiment.yearly(d, X, range(2013, 2018)):
+    Y, ytr, ev, Xt, Xe = S.year, S.y, S.ev, S.Xt, S.Xe
+    avail = Xt.columns[Xt.notna().mean() >= 0.5]
+    Xt_codes, Xe_codes = as_codes(Xt), as_codes(Xe)
+    XtF, XeF = Xt.join(E.loc[Xt.index]), Xe.join(E.loc[Xe.index])
     P = {k: [] for k in ['LightGBM 기본', 'LightGBM 가용성 규칙', 'XGBoost', 'RandomForest']}
     for s in SEEDS:
-        P['LightGBM 기본'].append(fit_lgb(Xt, ytr, s).predict_proba(Xe)[:, 1])
-        P['LightGBM 가용성 규칙'].append(fit_lgb(Xt[usable_av], ytr, s).predict_proba(Xe[usable_av])[:, 1])
-        u = np.random.default_rng(s).random(len(Xt)) < 0.15
-        xm = xgb.XGBClassifier(n_estimators=2000, learning_rate=0.05, max_depth=6, subsample=0.8, colsample_bytree=0.6,
-                               min_child_weight=20, reg_lambda=5, tree_method='hist', enable_categorical=True, max_cat_to_onehot=1,
-                               eval_metric='logloss', early_stopping_rounds=50, random_state=s, n_jobs=-1)
-        xm.fit(Xt[~u], ytr[~u], eval_set=[(Xt[u], ytr[u])], verbose=False)
-        P['XGBoost'].append(xm.predict_proba(Xe)[:, 1])
-        P['RandomForest'].append(RandomForestClassifier(n_estimators=300, min_samples_leaf=100, max_features='sqrt', max_samples=0.3,
-                                                        n_jobs=-1, random_state=s).fit(Xc_t, ytr).predict_proba(Xc_e)[:, 1])
-        print(Y, '시드', s, f'{(time.time() - t0) / 60:.1f}분', flush=True)
-    C = choose_C(Xt.join(E.loc[tri]), ytr, 'l1')
-    P['Lasso + 피처'] = [Linear('l1', C).fit(Xt.join(E.loc[tri]), ytr).predict(Xe.join(E.loc[evi]))]
+        P['LightGBM 기본'].append(fit_lgbm_pd(Xt, ytr, s).predict_proba(Xe)[:, 1])
+        P['LightGBM 가용성 규칙'].append(fit_lgbm_pd(Xt[avail], ytr, s).predict_proba(Xe[avail])[:, 1])
+        P['XGBoost'].append(models.fit_xgb(Xt, ytr, s).predict_proba(Xe)[:, 1])
+        P['RandomForest'].append(models.fit_random_forest(Xt_codes, ytr, s).predict_proba(Xe_codes)[:, 1])
+        print(Y, '시드', s, experiment.elapsed(), flush=True)
+    P['Lasso + 피처'] = [Linear('l1', choose_C(XtF, ytr, 'l1')).fit(XtF, ytr).predict(XeF)]
+    r, tb = ev['r'].to_numpy(), ev['tb'].to_numpy()
+    rnd = evaluate.random_excess_table(ev)
     for nm, ps in P.items():
-        f = pd.concat([monthly(ev, (1 - p) * r - p * lgd - tb) for p in ps], axis=1).mean(axis=1) - rnd
-        months.append(pd.DataFrame({'연도': Y, '모델': nm, 'ym': f.index, 'f': f.to_numpy(),
+        f = np.mean([(evaluate.excess_table(ev, evaluate.expected_excess(p, r, S.lgd, tb)) - rnd).mean(axis=1) for p in ps], axis=0)
+        months.append(pd.DataFrame({'연도': Y, '모델': nm, 'ym': rnd.index, 'f': f,
                                     '평균 PD': float(np.mean([p.mean() for p in ps])), '실제 부도율': ev['bad'].mean()}))
     pd.concat(months).to_csv(RESULTS / '25_monthly_f.csv', index=False)
-    print(Y, '완료', f'{(time.time() - t0) / 60:.1f}분', flush=True)
+    print(Y, '완료', experiment.elapsed(), flush=True)
 
 M = pd.concat(months)
 W = M.pivot_table(index=['연도', 'ym'], columns='모델', values='f')
@@ -89,4 +67,4 @@ pd.set_option('display.width', 220)
 print(S.round(4).to_string(index=False))
 print(M.groupby(['모델', '연도'])['f'].mean().unstack().round(4).to_string())
 print(M.groupby(['모델', '연도'])[['평균 PD', '실제 부도율']].first().unstack().round(3).to_string())
-print(f'총 {(time.time() - t0) / 60:.1f}분')
+print(f'총 {experiment.elapsed()}')

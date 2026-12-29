@@ -10,17 +10,23 @@
 후보(결정 47절에 미리 적음): S1 생존 p 낮은 순, S2 기존 p와 생존 p의 그달 안 순위 평균.
 채택 조건: 40%에서 (후보 - V2) 95% 하한 > 0, 그리고 4개 연도 중 3개 이상에서 차이 > 0.
 """
-import _path  # noqa: F401
-from pathlib import Path
-
-SRC = (Path(__file__).parent / '46_sharpe_v2_4.py').read_text()
-exec(SRC[:SRC.index('# ---------- 2. 후보 28개')])
-
 import os
+
+import _path  # noqa: F401
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+from lc import asof, experiment, models
+from lc.config import QS, RESULTS, SEEDS
+from lc.portfolio import LoanSharpe, tie_break, top_share, within_month_auc
+
+log = experiment.Log()
+d, X = experiment.load()
+ev = experiment.walk_forward(d, X, log)
+loans = LoanSharpe(ev, experiment.loan_excess(ev, log))
 H, W, LAG = 36, 6, int(os.environ.get('SURV_LAG', asof.CHARGE_OFF_LAG))
 SUF = '' if LAG == asof.CHARGE_OFF_LAG else f'_lag{LAG}'
 NB = H // W
-LGB_MC = dict(models.LGB_PARAMS)
 
 
 def person_period(cut):
@@ -52,85 +58,67 @@ def person_period(cut):
 
 def fit_mc(Xt, yt, wt, loan, seed):
     u = np.isin(loan, np.unique(loan)[np.random.default_rng(seed).random(len(np.unique(loan))) < 0.15])
-    m = lgb.LGBMClassifier(objective='multiclass', num_class=3, random_state=seed, **LGB_MC)
+    m = lgb.LGBMClassifier(objective='multiclass', num_class=3, random_state=seed, **models.LGB_PARAMS)
     m.fit(Xt[~u], yt[~u], sample_weight=wt[~u], eval_set=[(Xt[u], yt[u])], eval_sample_weight=[wt[u]],
           callbacks=[lgb.early_stopping(50, verbose=False)])
     return m
 
 
 PS = []
-for Y in range(2013, 2017):
-    cut = f'{Y}-01-01'
-    li, bb, yy, ww, nloan, ndef = person_period(cut)
-    tr = asof.training_set(d, cut)
-    usable = [c for c in feats if X0.loc[tr.index, c].nunique(dropna=True) > 1]
-    Xt = X0.loc[li, usable].reset_index(drop=True)
+for S in experiment.yearly(d, X):
+    li, bb, yy, ww, nloan, ndef = person_period(f'{S.year}-01-01')
+    n_ev, cols = len(S.ev), list(S.Xt)
+    Xt = X.loc[li, cols].reset_index(drop=True)
     Xt['band'] = bb
-    evi = d.index[(d['issue_year'] == Y) & d['resolved'] & (d['term_m'] == 36)]
-    Xe = pd.concat([X0.loc[evi, usable].reset_index(drop=True).assign(band=b) for b in range(NB)], ignore_index=True)
+    Xe = pd.concat([S.Xe.reset_index(drop=True).assign(band=b) for b in range(NB)], ignore_index=True)
     Hs = []
     for s in SEEDS:
-        Hs.append(fit_mc(Xt, yy, ww, li, s).predict_proba(Xe).reshape(NB, len(evi), 3))
+        Hs.append(fit_mc(Xt, yy, ww, li, s).predict_proba(Xe).reshape(NB, n_ev, 3))
     Hz = np.mean(Hs, axis=0)
-    S, cif = np.ones(len(evi)), np.zeros(len(evi))
+    alive, cif = np.ones(n_ev), np.zeros(n_ev)
     for b in range(NB):
-        cif += S * Hz[b, :, 1]
-        S *= 1 - Hz[b, :, 1] - Hz[b, :, 2]
+        cif += alive * Hz[b, :, 1]
+        alive *= 1 - Hz[b, :, 1] - Hz[b, :, 2]
     PS.append(cif)
-    log(f'{Y}: 생존 학습 대출 {nloan:,}건(기존 {len(tr):,}건), 행 {len(li):,}, 부도 사건 {ndef:,}, {(time.time() - t0) / 60:.1f}분')
+    log(f'{S.year}: 생존 학습 대출 {nloan:,}건(기존 {len(S.train):,}건), 행 {len(li):,}, 부도 사건 {ndef:,}, {experiment.elapsed()}')
 ev['p_surv'] = np.concatenate(PS)
-assert len(ev) == n
 
 # ---------- 크기와 순서 ----------
-grp_bad = ev['bad'].to_numpy()
-
-
-def within_month_auc(p):
-    return float(np.mean([roc_auc_score(grp_bad[ix], p[ix]) for ix in grp.values() if 0 < grp_bad[ix].sum() < len(ix)]))
-
-
-rk = lambda p: ev.assign(_p=p).groupby('ym')['_p'].rank(pct=True).to_numpy()
-ev['p_mix'] = (rk(ev['p'].to_numpy()) + rk(ev['p_surv'].to_numpy())) / 2
+ev['p_mix'] = ev.groupby('ym')[['p', 'p_surv']].rank(pct=True).mean(axis=1)
 cal = ev.groupby('issue_year').agg(실제_부도율=('bad', 'mean'), 기존_p=('p', 'mean'), 생존_p=('p_surv', 'mean'))
 log('\n== 크기(평균 예측 vs 실제)\n' + cal.round(4).to_string())
 for nm, c in [('기존 p', 'p'), ('생존 p', 'p_surv'), ('순위 평균', 'p_mix')]:
-    log(f'{nm}: 그달 안 AUC {within_month_auc(ev[c].to_numpy()):.4f}')
+    log(f'{nm}: 그달 안 AUC {within_month_auc(ev, ev[c].to_numpy()):.4f}')
 
 # ---------- 건별 Sharpe ----------
-st = np.random.default_rng(2026).integers(0, NM - BLOCK + 1, size=(B, int(np.ceil(NM / BLOCK))))
-BIX = np.minimum(np.concatenate([np.arange(BLOCK)[None, :] + st[:, [j]] for j in range(st.shape[1])], axis=1)[:, :NM], NM - 1)
-
-
-def bs(a):
-    S1, S2, N = month_sums(np.where(a, X, 0.0))
-    return sharpe_from(S1[BIX].sum(1), S2[BIX].sum(1), N[BIX].sum(1))
-
-
 yr = ev['issue_year'].to_numpy()
+bad, jit = ev['bad'].to_numpy(), tie_break(len(ev))
 CAND = {'V2 기존 p': ev['p'], 'S1 생존 p': ev['p_surv'], 'S2 순위 평균': ev['p_mix']}
 rows, A40 = [], {}
 for nm, p in CAND.items():
     sc = -p.to_numpy() + jit
-    for q in QS9:
-        a = by_month_top(sc, q)
-        rows.append({'후보': nm, '승인비율': q, '건별 Sharpe': evaluate.loan_sharpe(X, a), '승인 부도율': grp_bad[a].mean()})
+    for q in QS:
+        a = top_share(ev, sc, q)
+        rows.append({'후보': nm, '승인비율': q, '건별 Sharpe': loans.value(a), '승인 부도율': bad[a].mean()})
         if q == 0.4:
             A40[nm] = a
 G = pd.DataFrame(rows)
 log('\n== 건별 Sharpe(승인비율 x 후보)\n' + G.pivot(index='승인비율', columns='후보', values='건별 Sharpe')[list(CAND)].round(4).to_string())
-base = bs(A40['V2 기존 p'])
+v2 = A40['V2 기존 p']
+base = loans.bootstrap(v2)
 summ = []
 for nm in ['S1 생존 p', 'S2 순위 평균']:
-    dd = bs(A40[nm]) - base
+    a = A40[nm]
+    dd = loans.bootstrap(a) - base
     lo, hi = np.quantile(dd, [0.025, 0.975])
-    by_y = {Y: evaluate.loan_sharpe(X[yr == Y], A40[nm][yr == Y]) - evaluate.loan_sharpe(X[yr == Y], A40['V2 기존 p'][yr == Y]) for Y in range(2013, 2017)}
+    by_y = {Y: loans.value(a, yr == Y) - loans.value(v2, yr == Y) for Y in experiment.YEARS}
     ok = lo > 0 and sum(v > 0 for v in by_y.values()) >= 3
-    summ.append({'후보': nm, '40% 차이': evaluate.loan_sharpe(X, A40[nm]) - evaluate.loan_sharpe(X, A40['V2 기존 p']),
+    summ.append({'후보': nm, '40% 차이': loans.value(a) - loans.value(v2),
                  '95% 하한': lo, '95% 상한': hi, **{f'{Y} 차이': v for Y, v in by_y.items()}, '채택 조건': '충족' if ok else '미충족'})
 S = pd.DataFrame(summ)
 log('\n== 40%에서 V2 대비(6개월 블록 2000회)\n' + S.round(4).to_string(index=False))
-log(f'\n총 {(time.time() - t0) / 60:.1f}분')
+log(f'\n총 {experiment.elapsed()}')
 G.round(5).to_csv(RESULTS / f'50_survival_grid{SUF}.csv', index=False)
 S.round(5).to_csv(RESULTS / f'50_survival_summary{SUF}.csv', index=False)
-ev[['id', 'ym', 'p', 'p_surv', 'p_mix']].to_parquet(RESULTS / f'50_p{SUF}.parquet') if 'id' in ev else ev[['ym', 'p', 'p_surv', 'p_mix']].to_parquet(RESULTS / f'50_p{SUF}.parquet')
-(RESULTS / f'50_survival_model{SUF}.log').write_text('\n'.join(LOG))
+ev[['id', 'ym', 'p', 'p_surv', 'p_mix']].to_parquet(RESULTS / f'50_p{SUF}.parquet')
+log.save(RESULTS / f'50_survival_model{SUF}.log')

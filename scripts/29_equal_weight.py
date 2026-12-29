@@ -7,10 +7,11 @@
 판정(사전 고정): 같은 금액 방식의 선별 가치 95% 구간 하한이 0보다 크면 '결론 유지'.
 """
 import _path  # noqa: F401
-from pathlib import Path
-
-SRC = (Path(__file__).parent / '23_models_final.py').read_text()
-exec(SRC[:SRC.index('LGB_GRID = ')])
+import numpy as np
+import pandas as pd
+from lc import evaluate, experiment, returns
+from lc.config import FEE, QS, RESULTS, SEEDS
+from lc.models import fit_lgbm_pd
 
 
 def monthly(e, s, equal):
@@ -27,25 +28,19 @@ def monthly(e, s, equal):
     return pd.Series(out)
 
 
+d, X = experiment.load()
 rows = []
-for Y in range(2013, 2017):
-    tr = asof.training_set(d, f'{Y}-01-01')
-    tri, ytr = tr.index, tr['bad'].to_numpy()
-    usable = [c for c in feats if X0.loc[tri, c].nunique(dropna=True) > 1]
-    evi = d.index[(d['issue_year'] == Y) & d['resolved'] & (d['term_m'] == 36)]
-    ev = returns.attach_treasury(d.loc[evi]).reset_index(drop=True)
-    lgd = asof.loss_given_default(tr)
-    r, tb = ev['r'].to_numpy(), ev['tb'].to_numpy()
-    P = [fit_lgb(X0.loc[tri, usable], ytr, s).predict_proba(X0.loc[evi, usable])[:, 1] for s in SEEDS]
-    ones = np.ones(len(ev))
+for S in experiment.yearly(d, X):
+    ev, r, tb = S.ev, S.ev['r'].to_numpy(), S.ev['tb'].to_numpy()
+    P = [fit_lgbm_pd(S.Xt, S.y, s).predict_proba(S.Xe)[:, 1] for s in SEEDS]
     for nm, eq in [('대출액 비례', False), ('대출마다 같은 금액', True)]:
         rnd = pd.concat([monthly(ev, np.random.default_rng(100 + k).random(len(ev)), eq) for k in range(5)], axis=1).mean(axis=1)
-        f = pd.concat([monthly(ev, (1 - p) * r - p * lgd - tb, eq) for p in P], axis=1).mean(axis=1) - rnd
-        w = 1.0 / ev['funded_amnt'].to_numpy(float) if eq else ones
-        allap = pd.Series({ym: returns.pooled_irr(ev.iloc[ix], weight=w[ix], fee=FEE) - ev['tb'].to_numpy()[ix].mean()
+        f = pd.concat([monthly(ev, evaluate.expected_excess(p, r, S.lgd, tb), eq) for p in P], axis=1).mean(axis=1) - rnd
+        w = 1.0 / ev['funded_amnt'].to_numpy(float) if eq else np.ones(len(ev))
+        allap = pd.Series({ym: returns.pooled_irr(ev.iloc[ix], weight=w[ix], fee=FEE) - tb[ix].mean()
                            for ym, ix in ev.groupby('ym').indices.items()})
-        rows.append(pd.DataFrame({'연도': Y, '방식': nm, 'ym': f.index, '선별 가치': f.to_numpy(), '전부 승인 초과수익': allap.loc[f.index].to_numpy()}))
-    print(Y, f'{(time.time() - t0) / 60:.1f}분', flush=True)
+        rows.append(pd.DataFrame({'연도': S.year, '방식': nm, 'ym': f.index, '선별 가치': f.to_numpy(), '전부 승인 초과수익': allap.loc[f.index].to_numpy()}))
+    print(S.year, experiment.elapsed(), flush=True)
 
 M = pd.concat(rows)
 rng = np.random.default_rng(2026)

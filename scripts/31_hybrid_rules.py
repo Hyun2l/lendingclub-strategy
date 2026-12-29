@@ -15,42 +15,31 @@
 이미 본 구간에서 후보 3개를 고르는 탐색이므로, 통과해도 test 프로토콜 v2의 후보로만 올린다.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import experiment
+from lc.config import QS, RESULTS
+from lc.portfolio import MonthlyPortfolio, block_index, random_share, sharpe, top_share
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
-
-sharpe = lambda x: x.mean() / x.std(ddof=1)
-LGD = {}
-for Y in range(2013, 2017):
-    LGD[Y] = asof.loss_given_default(asof.training_set(d, f'{Y}-01-01'))
-lgd_vec = ev['issue_year'].map(LGD).to_numpy()
-p, r = ev['p'].to_numpy(), ev['r'].to_numpy()
-er = ev['s_er'].to_numpy()
-h3 = er / ((r + lgd_vec) * np.sqrt(p * (1 - p)))
+ev = experiment.walk_forward(*experiment.load())
+port = MonthlyPortfolio(ev)
+p, r, er, lgd = (ev[c].to_numpy() for c in ['p', 'r', 's_er', 'lgd'])
+h3 = er / ((r + lgd) * np.sqrt(p * (1 - p)))
 
 
-def top_within(score, q, key):
-    """연도 × 그룹마다 점수 상위 q를 승인."""
-    a = np.zeros(len(ev), bool)
-    for _, ix in ev.groupby(['issue_year', key], observed=True).indices.items():
-        s = score[ix]
-        a[ix] = s >= np.quantile(s, 1 - q)
-    return a
+def both(approve):
+    """(IRR 기준, 국채 재투자 기준) 발행월별 초과수익."""
+    return port.excess(approve), port.reinvested_excess(approve)
 
 
-rules = {
-    '기대수익 순': lambda q: top(er, q),
-    '부도확률 낮은 순': lambda q: top(-p, q),
-    '금리 낮은 순': lambda q: top(-r, q),
-    'H1 등급 안 부도확률 낮은 순': lambda q: top_within(-p, q, 'grade'),
-    'H2 세부등급 안 기대수익 순': lambda q: top_within(er, q, 'sub_grade'),
-    'H3 위험 대비 기대수익': lambda q: top(h3, q),
-}
-series = {(nm, q): monthly_excess(f(q)) for nm, f in rules.items() for q in QS}
+rules = {'기대수익 순': (er, 'issue_year'), '부도확률 낮은 순': (-p, 'issue_year'), '금리 낮은 순': (-r, 'issue_year'),
+         'H1 등급 안 부도확률 낮은 순': (-p, ['issue_year', 'grade']),
+         'H2 세부등급 안 기대수익 순': (er, ['issue_year', 'sub_grade']),
+         'H3 위험 대비 기대수익': (h3, 'issue_year')}
+series = {(nm, q): both(top_share(ev, score, q, by)) for nm, (score, by) in rules.items() for q in QS}
 for q in QS:
-    series[('무작위', q)] = [monthly_excess(top(np.random.default_rng(100 + k).random(len(ev)), q)) for k in range(5)]
-print('계산 완료', f'{(time.time() - t0) / 60:.1f}분', flush=True)
+    series[('무작위', q)] = [both(random_share(ev, q, 100 + k, 'issue_year')) for k in range(5)]
+print('계산 완료', experiment.elapsed(), flush=True)
 
 rows = []
 for (nm, q), v in series.items():
@@ -63,16 +52,13 @@ for (nm, q), v in series.items():
 T = pd.DataFrame(rows)
 T.round(4).to_csv(RESULTS / '31_hybrid_rules.csv', index=False)
 
-n = len(months)
-rng = np.random.default_rng(2026)
-starts = rng.integers(0, n - BLOCK + 1, size=(B, int(np.ceil(n / BLOCK))))
-idx = np.concatenate([np.arange(BLOCK)[None, :] + starts[:, [j]] for j in range(starts.shape[1])], axis=1)[:, :n]
+idx = block_index(len(port.months))
 ci = []
 for nm in [k for k in rules if k.startswith('H')]:
     for q in (0.3, 0.5):
         x, y = series[(nm, q)][0], series[('부도확률 낮은 순', q)][0]
-        bd = np.array([sharpe(x[i]) - sharpe(y[i]) for i in idx])
-        bm = np.array([x[i].mean() - y[i].mean() for i in idx])
+        bd = sharpe(x[idx]) - sharpe(y[idx])
+        bm = x[idx].mean(axis=1) - y[idx].mean(axis=1)
         ci.append({'후보': nm, '승인비율': q, 'Sharpe 차이(vs 부도확률 낮은 순)': sharpe(x) - sharpe(y),
                    'Sharpe 90% 구간': f'{np.quantile(bd, 0.05):+.2f}~{np.quantile(bd, 0.95):+.2f}',
                    '초과수익 차이(%p)': 100 * (x.mean() - y.mean()),
@@ -97,4 +83,4 @@ for nm in [k for k in rules if k.startswith('H')]:
     mid = int(((S[nm] > S['기대수익 순']) & (M[nm] > M['무작위'])).sum())
     v = '둘 다 개선(지배)' if dom >= 5 else ('절충안' if mid >= 5 else '개선 없음')
     print(f'판정 {nm}: 부도확률 순 지배 {dom}/9, 절충 조건 {mid}/9 -> {v}')
-print(f'총 {(time.time() - t0) / 60:.1f}분')
+print(f'총 {experiment.elapsed()}')

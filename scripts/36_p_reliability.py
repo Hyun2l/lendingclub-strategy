@@ -4,11 +4,12 @@
 같은 등급 안에서도 p가 부도를 가르는지(등급 안 분위표)와, 연도별 AUC·평균 p·실제 부도율도 함께 낸다.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import pandas as pd
+from sklearn.metrics import roc_auc_score
+from lc import experiment
+from lc.config import RESULTS
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
-
+ev = experiment.walk_forward(*experiment.load())
 y, p = ev['bad'].to_numpy(), ev['p'].to_numpy()
 dec = pd.qcut(p, 10, labels=False)
 R = pd.DataFrame({'분위': dec + 1, 'p': p, 'y': y, 'r': ev['r']}).groupby('분위').agg(

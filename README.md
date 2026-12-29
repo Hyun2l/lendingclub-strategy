@@ -71,7 +71,7 @@ python scripts/47_test_evaluate_v2_4.py <test file>  # official test verdict (al
 
 | Location | Contents |
 |---|---|
-| `src/lc/` | shared code (data cleaning, returns, baselines, point-in-time training) |
+| `src/lc/` | shared code: data cleaning, returns, baselines, point-in-time training, models (`models.py`), shared experiment steps (`experiment.py`), approval rules, monthly portfolios and bootstrap (`portfolio.py`) |
 | `scripts/` | stage-by-stage run scripts |
 | `tests/` | tests checked against hand-computed examples (`pytest`) |
 | `results/` | results of the shared pipeline |

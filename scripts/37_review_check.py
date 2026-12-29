@@ -5,44 +5,27 @@
 (2) 비교 기준을 BAA로 올리면 기대수익 순이 수익·안정성 모두 1위가 된다.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import benchmarks, experiment
+from lc.config import RESULTS
+from lc.portfolio import MonthlyPortfolio, random_share, sharpe, tie_break, top_share
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
-from lc import benchmarks  # noqa: E402
-
-sharpe = lambda x: x.mean() / x.std(ddof=1)
+ev = experiment.walk_forward(*experiment.load())
+port = MonthlyPortfolio(ev)
 BAA = np.asarray(benchmarks.benchmark(ev, '회사채 BAA'), float)
 
-
-def top_by(score, q, key):
-    a = np.zeros(len(ev), bool)
-    for _, ix in ev.groupby(key).indices.items():
-        a[ix] = score[ix] >= np.quantile(score[ix], 1 - q)
-    return a
-
-
-def excess(a, hurdle):
-    out = []
-    for m in months:
-        ix = grp[m]
-        sel = ix[a[ix]]
-        w = P_amt[sel].sum() / P_amt[ix].sum()
-        out.append(w * (returns.pooled_irr(ev.iloc[sel], fee=FEE) - hurdle[ix].mean()) if len(sel) else 0.0)
-    return np.array(out)
-
-
-jit = np.random.default_rng(11).random(len(ev)) * 1e-6
+jit = tie_break(len(ev))
 rules = {'기대수익 순': ev['s_er'].to_numpy() + jit, '부도확률 순': -ev['p'].to_numpy() + jit}
 rows = []
 for key in ['issue_year', 'ym']:
     for q in (0.3, 0.5):
-        for hname, h in [('국채', TB), ('BAA', BAA)]:
+        for hname, h in [('국채', port.tb), ('BAA', BAA)]:
             for nm, s in rules.items():
-                e = excess(top_by(s, q, key), h)
+                e = port.excess(top_share(ev, s, q, key), h)
                 rows.append({'컷 단위': key, '승인비율': q, '기준': hname, '규칙': nm, 'Sharpe': sharpe(e), '평균 초과(%p)': 100 * e.mean(),
                              '기준 이하 달': int((e <= 0).sum())})
-            rs = [excess(top_by(np.random.default_rng(100 + k).random(len(ev)), q, key), h) for k in range(10)]
+            rs = [port.excess(random_share(ev, q, 100 + k, key), h) for k in range(10)]
             rows.append({'컷 단위': key, '승인비율': q, '기준': hname, '규칙': '무작위(10회 평균)', 'Sharpe': np.mean([sharpe(r) for r in rs]),
                          '평균 초과(%p)': 100 * np.mean([r.mean() for r in rs]), '기준 이하 달': np.mean([(r <= 0).sum() for r in rs])})
 T = pd.DataFrame(rows)

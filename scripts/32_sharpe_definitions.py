@@ -9,12 +9,14 @@
     주의: 2014년 대출의 결과는 2015년 초에 다 알 수 없으므로 실제보다 유리한 '사후 검증'이다. 방향 확인용.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import experiment
+from lc.config import QS, RESULTS
+from lc.portfolio import MonthlyPortfolio, random_share, sharpe, top_share
 
-SRC = (Path(__file__).parent / '30_portfolio_sharpe.py').read_text()
-exec(SRC[:SRC.index("sharpe = lambda")])
-
-sharpe = lambda x: x.mean() / x.std(ddof=1)
+ev = experiment.walk_forward(*experiment.load())
+port = MonthlyPortfolio(ev)
 R_loan = (ev['fv'] / ev['funded_amnt']) ** (12 / 36) - 1
 x_loan = (R_loan - ev['tb']).to_numpy()
 rules = {'기대수익 순': ev['s_er'].to_numpy(), '부도확률 낮은 순': -ev['p'].to_numpy(), '금리 낮은 순': -ev['r'].to_numpy()}
@@ -23,12 +25,12 @@ QQ = QS + [1.0]
 rows = []
 for nm, s in list(rules.items()) + [('무작위', None)]:
     for q in QQ:
-        draws = [top(np.random.default_rng(100 + k).random(len(ev)), q) for k in range(5)] if s is None else [top(s, q)]
+        draws = [random_share(ev, q, 100 + k, 'issue_year') for k in range(5)] if s is None else [top_share(ev, s, q, 'issue_year')]
         ls, la, ps, pm = [], [], [], []
         for a in draws:
             ls.append(sharpe(np.where(a, x_loan, 0.0)))
             la.append(sharpe(x_loan[a]))
-            ex = monthly_excess(a)[0]
+            ex = port.excess(a)
             ps.append(sharpe(ex))
             pm.append(ex)
         pm = np.mean(pm, axis=0)
@@ -36,7 +38,7 @@ for nm, s in list(rules.items()) + [('무작위', None)]:
                      '포트폴리오 Sharpe': np.mean(ps), '_monthly': pm})
 T = pd.DataFrame(rows)
 
-val = np.array([str(m)[:4] in ('2013', '2014') for m in months])
+val = np.array([str(m)[:4] in ('2013', '2014') for m in port.months])
 pick = []
 for nm in list(rules) + ['무작위']:
     t = T[T['전략'] == nm]
@@ -58,4 +60,4 @@ for col in ['건별 Sharpe(거절=0)', '건별 Sharpe(승인만)', '포트폴리
     print(T.pivot(index='승인비율', columns='전략', values=col).round(3).to_string())
 print('\n== 검증(2013~14)에서 Sharpe 최대 승인비율을 골라 2015~16에 적용')
 print(P.round(3).to_string(index=False))
-print(f'총 {(time.time() - t0) / 60:.1f}분')
+print(f'총 {experiment.elapsed()}')

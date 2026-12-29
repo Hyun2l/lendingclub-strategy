@@ -8,33 +8,24 @@ test 프로토콜(v1)은 바꾸지 않고, 민감도 결과로만 기록한다.
 판정(사전 고정): 차이의 95% 구간이 0을 포함하면 '결과에 영향 없음'.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from sklearn.metrics import roc_auc_score
+from lc import evaluate, experiment
+from lc.config import RESULTS, SEEDS
+from lc.models import fit_lgbm_pd
 
-SRC = (Path(__file__).parent / '23_models_final.py').read_text()
-exec(SRC[:SRC.index('LGB_GRID = ')])
-
-
-def monthly(e, s):
-    return pd.concat([(lambda c: c['irr'] - c['tb'])(evaluate.cohort_irr(e, s >= np.quantile(s, 1 - q), fee=FEE)) for q in QS], axis=1).mean(axis=1)
-
-
+d, X = experiment.load()
 rows = []
-for Y in range(2013, 2017):
-    tr = asof.training_set(d, f'{Y}-01-01')
-    tri, ytr = tr.index, tr['bad'].to_numpy()
-    usable = [c for c in feats if X0.loc[tri, c].nunique(dropna=True) > 1]
-    drop = [c for c in usable if c != 'funded_amnt_inv']
-    evi = d.index[(d['issue_year'] == Y) & d['resolved'] & (d['term_m'] == 36)]
-    ev = returns.attach_treasury(d.loc[evi]).reset_index(drop=True)
-    lgd = asof.loss_given_default(tr)
-    r, tb = ev['r'].to_numpy(), ev['tb'].to_numpy()
-    rnd = pd.concat([monthly(ev, np.random.default_rng(100 + k).random(len(ev))) for k in range(5)], axis=1).mean(axis=1)
-    for nm, cols in [('기본 101개', usable), ('funded_amnt_inv 제외', drop)]:
-        P = [fit_lgb(X0.loc[tri, cols], ytr, s).predict_proba(X0.loc[evi, cols])[:, 1] for s in SEEDS]
-        f = pd.concat([monthly(ev, (1 - p) * r - p * lgd - tb) for p in P], axis=1).mean(axis=1) - rnd
+for S in experiment.yearly(d, X):
+    ev, r, tb = S.ev, S.ev['r'].to_numpy(), S.ev['tb'].to_numpy()
+    rnd = evaluate.random_excess_table(ev)
+    for nm, cols in [('기본 101개', list(S.Xt)), ('funded_amnt_inv 제외', [c for c in S.Xt if c != 'funded_amnt_inv'])]:
+        P = [fit_lgbm_pd(S.Xt[cols], S.y, s).predict_proba(S.Xe[cols])[:, 1] for s in SEEDS]
+        f = np.mean([(evaluate.excess_table(ev, evaluate.expected_excess(p, r, S.lgd, tb)) - rnd).mean(axis=1) for p in P], axis=0)
         auc = np.mean([roc_auc_score(ev['bad'], p) for p in P])
-        rows.append(pd.DataFrame({'연도': Y, '모델': nm, 'ym': f.index, 'f': f.to_numpy(), 'AUC': auc}))
-    print(Y, f'{(time.time() - t0) / 60:.1f}분', flush=True)
+        rows.append(pd.DataFrame({'연도': S.year, '모델': nm, 'ym': rnd.index, 'f': f, 'AUC': auc}))
+    print(S.year, experiment.elapsed(), flush=True)
 
 M = pd.concat(rows)
 W = M.pivot_table(index=['연도', 'ym'], columns='모델', values='f')

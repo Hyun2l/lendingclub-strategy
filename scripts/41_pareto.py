@@ -6,22 +6,27 @@
 판정 없음(보고). v2.2의 최종 제안(V2 80%)은 바꾸지 않는다.
 """
 import _path  # noqa: F401
-from pathlib import Path
+import numpy as np
+import pandas as pd
+from lc import experiment
+from lc.config import QS, RESULTS
+from lc.portfolio import MonthlyPortfolio, random_share, sharpe, tie_break, top_share
 
-SRC = (Path(__file__).parent / '39_final_choice.py').read_text()
-exec(SRC[:SRC.index("rows, series = [], {}")])
-
+ev = experiment.walk_forward(*experiment.load())
+port = MonthlyPortfolio(ev)
+jit = tie_break(len(ev))
+acc = ev['acc_open_past_24mths'].to_numpy(float)
 rows = []
 for q in QS:
-    rules = {'V1 기대수익 순': cut(er, q, 'ym'), 'V2 부도확률 낮은 순': cut(lowpd, q, 'ym'),
-             'V3 단순 규칙': cut(-acc + jit, q, ['ym', 'grade'])}
+    rules = {'V1 기대수익 순': top_share(ev, ev['s_er'].to_numpy() + jit, q), 'V2 부도확률 낮은 순': top_share(ev, -ev['p'].to_numpy() + jit, q),
+             'V3 단순 규칙': top_share(ev, -acc + jit, q, ['ym', 'grade'])}
     for nm, a in rules.items():
-        p = port_series(a, TB)
+        p = port.excess(a)
         rows.append({'전략': nm, '승인비율': q, '평균 초과(%p)': 100 * p.mean(), '표준편차(%p)': 100 * p.std(ddof=1), 'Sharpe': sharpe(p)})
-    rp = [port_series(cut(np.random.default_rng(500 + k).random(len(ev)), q, 'ym'), TB) for k in range(5)]
+    rp = [port.excess(random_share(ev, q, 500 + k)) for k in range(5)]
     rows.append({'전략': '무작위', '승인비율': q, '평균 초과(%p)': 100 * np.mean([p.mean() for p in rp]),
                  '표준편차(%p)': 100 * np.mean([p.std(ddof=1) for p in rp]), 'Sharpe': np.mean([sharpe(p) for p in rp])})
-    print('승인', q, f'{(time.time() - t0) / 60:.1f}분', flush=True)
+    print('승인', q, experiment.elapsed(), flush=True)
 T = pd.DataFrame(rows)
 
 
